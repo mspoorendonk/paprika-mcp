@@ -33,7 +33,7 @@ import logging
 import sys
 from typing import Annotated, Optional
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, Field
 
@@ -42,6 +42,7 @@ import feedback as feedback_store
 import oauth_app
 from config import get_config
 from paprika_client import (
+    STANDARD_AISLES,
     PaprikaAPIError,
     PaprikaClient,
 )
@@ -74,7 +75,7 @@ async def _stdio_lifespan(server):
         await _client.close()
 
 
-mcp = FastMCP("Paprika",
+mcp = MCPServer("Paprika",
     lifespan=None if _HTTP_MODE else _stdio_lifespan,
 )
 
@@ -95,9 +96,9 @@ def _error_result(exc: PaprikaAPIError, tool_name: str) -> CallToolResult:
     structured = {"code": exc.code, **exc.extra}
     logger.warning("Tool %s returned %s: %s", tool_name, exc.code, exc)
     return CallToolResult(
-        isError=True,
+        is_error=True,
         content=[TextContent(type="text", text=str(exc))],
-        structuredContent=structured,
+        structured_content=structured,
     )
 
 
@@ -295,14 +296,20 @@ async def get_groceries(
                     "the list accumulates hundreds of checked-off items).",
     )] = False,
 ):
-    """List grocery items on the Paprika grocery list (unchecked by default)."""
+    """List grocery items on the Paprika grocery list (unchecked by default), along with known aisle names."""
     groceries = await _client_or_raise().get_groceries(include_purchased=include_purchased)
+    known_aisles = sorted(
+        set(STANDARD_AISLES)
+        | {(g.get("aisle") or "").strip() for g in groceries if (g.get("aisle") or "").strip()}
+    )
+    aisles_footer = f"Known aisles: {', '.join(known_aisles)}"
     if not groceries:
-        return (
+        empty_msg = (
             "No groceries found in your Paprika account."
             if include_purchased
             else "No unchecked groceries on your Paprika list."
         )
+        return f"{empty_msg}\n\n{aisles_footer}"
 
     header = (
         f"Found {len(groceries)} groceries"
@@ -320,7 +327,17 @@ async def get_groceries(
         if item.get("aisle"):
             grocery_text += f"  Aisle: {item.get('aisle')}\n"
         grocery_text += "\n"
+    grocery_text += aisles_footer
     return grocery_text
+
+
+@mcp.tool()
+@audit.audited("get_aisles")
+@_tool_errors
+async def get_aisles() -> dict:
+    """Return the list of valid / in-use Paprika grocery aisle names for this account."""
+    aisles = await _client_or_raise().get_aisles()
+    return {"aisles": aisles}
 
 
 @mcp.tool()
@@ -408,11 +425,17 @@ async def add_recipes_to_grocery_list(
         list_name_or_id=list_name_or_id or None,
     )
     names_str = ", ".join(f"'{n}'" for n in result['recipe_names'])
+    skipped = result.get("skipped_items") or []
+    skipped_note = (
+        f" Skipped {len(skipped)} plain water line(s): {', '.join(skipped)}."
+        if skipped
+        else ""
+    )
     return (
         f"Added {result['item_count']} ingredients for "
         f"{names_str} to your grocery list "
         f"(list UID: {result['list_uid']}). "
-        f"They are grouped under the recipe name in the Paprika app."
+        f"They are grouped under the recipe name in the Paprika app.{skipped_note}"
     )
 
 
@@ -768,7 +791,7 @@ async def _serve_http() -> None:
             except ValueError:
                 pass
 
-    mcp_server = mcp._mcp_server
+    mcp_server = mcp._lowlevel_server
 
     # Streamable HTTP transport — single stateless `/mcp` endpoint.
     session_manager = StreamableHTTPSessionManager(

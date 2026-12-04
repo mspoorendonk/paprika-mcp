@@ -57,8 +57,9 @@ def _outcome(result) -> tuple[bool, str | None]:
     (paprika's typed-error contract, code in structuredContent), and a plain
     dict with an "error" key (movie's convention).
     """
-    if getattr(result, "isError", False):
-        code = (getattr(result, "structuredContent", None) or {}).get("code")
+    if getattr(result, "is_error", False) or getattr(result, "isError", False):
+        structured = getattr(result, "structured_content", None) or getattr(result, "structuredContent", None) or {}
+        code = structured.get("code")
         return False, code
     if isinstance(result, dict) and result.get("error"):
         return False, result.get("error")

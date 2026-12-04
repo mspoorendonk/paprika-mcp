@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import random
+import re
 import uuid
 import difflib
 from datetime import datetime
@@ -32,89 +33,256 @@ INV_MEAL_TYPE_MAP: dict[int, str] = {v: k for k, v in MEAL_TYPE_MAP.items()}
 # Keyword mapping for grocery auto-categorization into Paprika aisles.
 # Supports both Dutch and English common items.
 DEFAULT_AISLE_KEYWORDS: dict[str, list[str]] = {
-    "Produce": [
-        "appel", "appels", "peer", "peren", "banaan", "bananen", "tomaat", "tomaten", "cherrytomaat", "cherrytomaatjes",
-        "ui", "uien", "bosui", "bosuitjes", "rode ui", "sjalot", "sjalotten", "knoflook", "courgette", "aubergine",
-        "paprika", "komkommer", "sla", "ijsbergsla", "rucola", "veldsla", "spinazie", "boerenkool",
-        "broccoli", "bloemkool", "wortel", "wortels", "worteltjes", "aardappel", "aardappelen", "aardappels",
-        "zoete aardappel", "champignon", "champignons", "paddenstoel", "paddenstoelen", "citroen", "citroenen",
-        "limoen", "limoenen", "avocado", "avocados", "gember", "peper", "rode peper", "chilipeper", "peterselie",
-        "koriander", "basilicum", "munt", "rozemarijn", "tijm", "dille", "bieslook", "prei", "bleekselderij",
-        "venkel", "asperges", "mango", "aardbei", "aardbeien", "blauwe bessen", "frambozen", "sinaasappel",
-        "mandarijn", "druiven", "radijs", "fruit", "groente", "groenten", "salade", "lime", "lemon", "onion", "garlic",
-    ],
-    "Meat": [
-        "kip", "kipfilet", "kippendij", "kippendijen", "kippenvleugels", "rund", "rundergehakt",
-        "gehakt", "biefstuk", "varken", "varkenshaas", "spek", "spekjes", "bacon", "worst", "braadworst",
-        "kalkoen", "lamsvlees", "ham", "carpaccio", "vis", "zalm", "kabeljauw", "tonijn", "garnalen",
-        "scampi", "mosselen", "meat", "chicken", "beef", "pork", "fish", "salmon", "shrimp",
-    ],
-    "Dairy": [
-        "melk", "halfvolle melk", "volle melk", "karnemelk", "boter", "roomboter", "kaas", "oude kaas",
-        "jonge kaas", "belegen kaas", "parmezaan", "parmigiano", "mozzarella", "feta", "geitenkaas",
-        "cheddar", "geraspte kaas", "yoghurt", "kwark", "room", "slagroom", "kookroom", "creme fraiche",
-        "crème fraîche", "mascarpone", "ricotta", "ei", "eieren", "dairy", "milk", "cheese", "butter", "cream", "eggs", "yogurt",
-    ],
-    "Breads and Cereals": [
-        "brood", "witbrood", "bruinbrood", "volkorenbrood", "stokbrood", "ciabatta", "baguette",
-        "bolletjes", "pistolet", "pistolets", "croissant", "croissants", "wraps", "tortilla",
-        "pita", "pitabroodjes", "naan", "havermout", "muesli", "granola", "cruesli", "ontbijtgranen",
-        "cornflakes", "bread", "toast", "cereal",
-    ],
-    "Pasta, Rice and Beans": [
-        "pasta", "spaghetti", "penne", "fusilli", "tagliatelle", "macaroni", "lasagnebladen",
-        "rijst", "basmati", "zilvervliesrijst", "jasmijnrijst", "risottorijst", "noedels", "noodles",
-        "couscous", "bulgur", "quinoa", "linzen", "kikkererwten", "witte bonen", "bruine bonen",
-        "zwarte bonen", "kidneybonen", "rice", "beans", "lentils",
-    ],
-    "Baking Goods": [
-        "bloem", "tarwebloem", "zelfrijzend bakmeel", "gist", "bakpoeder", "baksoda", "vanille",
-        "vanillesuiker", "suiker", "kristalsuiker", "basterdsuiker", "poedersuiker", "cacao",
-        "cacaopoeder", "flour", "sugar", "yeast", "baking powder",
+    "Frozen Foods": [
+        "diepvries", "diepvrieserwtjes", "diepvriesspinazie", "diepvriesbladerdeeg",
+        "diepvriespizza", "diepvriesfruit", "doperwten", "ijs", "roomijs", "vanille-ijs",
+        "vanille ijs", "ijsjes", "vriezer", "frozen", "ice cream", "puff pastry",
     ],
     "Canned and Jar Goods": [
-        "tomatenblokjes", "gepelde tomaten", "passata", "tomatenpuree", "kokosmelk", "mais",
-        "ansjovis", "olijven", "kappers", "kappertjes", "augurken", "ingeblikt", "blik",
-    ],
-    "Oils and Dressings": [
-        "olijfolie", "zonnebloemolie", "sesamolie", "kokosolie", "arachideolie", "azijn",
-        "balsamico", "wittewijnazijn", "rodewijnazijn", "appelazijn", "mayonaise", "fritessaus",
-        "vinaigrette", "dressing", "oil", "olive oil", "vinegar",
-    ],
-    "Sauces and Condiments": [
-        "sojasaus", "ketjap", "ketjap manis", "vissaus", "oestersaus", "sriracha", "sambal",
-        "chilisaus", "ketchup", "mosterd", "currypasta", "pesto", "mayo", "worcestershire",
-        "pindakaas", "jam", "honing", "nutella", "sauce",
+        "tomatenblokjes", "gepelde tomaten", "tomaten in blik", "passata", "tomatenpuree",
+        "kokosmelk", "kokosroom", "mais", "maïs", "blikje mais", "atjar", "tafelzuur",
+        "augurk", "augurken", "zilveruitjes", "olijven", "knoflook olijven", "knoflookolijven",
+        "kappers", "kappertjes", "sushigember", "appelmoes", "ansjovis",
+        "tonijn in zonnebloemolie", "tonijn uit blik", "gefrituurde uitjes", "gefruitte uitjes",
+        "gebakken uitjes", "ingeblikt", "uit blik", "in blik",
+        "canned tomatoes", "diced tomatoes", "crushed tomatoes", "tomato paste",
+        "tomato puree", "coconut milk", "coconut cream", "sweetcorn", "pickles", "gherkins",
+        "olives", "capers", "anchovies", "applesauce",
     ],
     "Spices and Seasonings": [
-        "zout", "zeezout", "zwarte peper", "witte peper", "paprikapoeder", "gerookt paprikapoeder",
-        "komijn", "komijnpoeder", "kurkuma", "korianderpoeder", "kerrie", "kerriepoeder", "kaneel",
-        "nootmuskaat", "kruidnagel", "oregano", "tijm", "chilivlokken", "bouillon",
-        "bouillonblokje", "bouillonblokjes", "kippenbouillon", "groentebouillon", "runderbouillon",
-        "spice", "seasoning", "salt", "pepper", "cinnamon",
+        "zout", "zeezout", "keukenzout", "zwarte peper", "witte peper", "peperkorrels",
+        "cayennepeper", "chilipoeder", "chilivlokken", "paprikapoeder",
+        "gerookt paprikapoeder", "gerookte-paprikapoeder", "knoflookpoeder", "uienpoeder",
+        "gemberpoeder", "komijn", "komijnpoeder", "komijnzaad", "djinten", "djintan",
+        "kurkuma", "kukurma", "koenjit", "korianderpoeder", "korianderzaad", "ketoembar",
+        "djahé", "djahe", "laos", "kardemom", "kerrie", "kerriepoeder", "garam masala",
+        "vadouvan", "za'atar", "zaatar", "ras el hanout", "vijfkruidenpoeder", "five spice",
+        "kaneel", "kaneelstokje", "nootmuskaat", "kruidnagel", "anijs", "steranijs",
+        "venkelzaad", "mosterdzaad", "sesamzaad", "maanzaad", "lijnzaad", "chiazaad",
+        "pijnboompitten", "zonnebloempitten", "pompoenpitten", "oregano", "tijm", "thijm",
+        "verse tijm", "verse thijm", "gedroogde tijm", "rozemarijn", "fresh rosemary",
+        "salie", "gedroogde salie", "laurier", "laurierblad", "laurierblaadjes", "daun salam",
+        "majoraan", "marjolein", "dragon", "italiaanse kruiden", "provençaalse kruiden",
+        "provencaalse kruiden", "tacokruiden", "fahitakruiden", "fajitakruiden",
+        "burritokruiden", "buritokruiden", "picadillo", "kruidenmix", "kruiden", "specerijen",
+        "bouillon", "bouillonblokje", "bouillonblokjes", "bouillontablet", "bouillontabletten",
+        "kippenbouillon", "kipbouillontablet", "groentebouillon", "groentebouillontablet",
+        "groentebouillontabletten", "runderbouillon", "citroenrasp", "sinaasappelrasp",
+        "seroendeng", "salad sprinkle", "peper", "snufje chili",
+        "spice", "spices", "seasoning", "salt", "pepper", "black pepper", "cinnamon",
+        "cumin", "turmeric", "paprika powder", "garlic powder", "onion powder",
+        "chili powder", "chilli flakes", "bay leaf", "bay leaves", "pine nuts",
+        "sesame seeds", "bouillon cube", "stock cube", "stock", "broth",
+    ],
+    "Oils and Dressings": [
+        "olijfolie", "milde olijfolie", "traditionele olijfolie", "extra vierge olijfolie",
+        "zonnebloemolie", "sesamolie", "kokosolie", "arachideolie", "wokolie", "truffelolie",
+        "slaolie", "olie", "azijn", "rijstazijn", "balsamico", "balsamicoazijn",
+        "wittewijnazijn", "rodewijnazijn", "appelazijn", "appelciderazijn", "natuurazijn",
+        "mayonaise", "mayonnaise", "fritessaus", "vinaigrette", "sladressing", "dressing",
+        "citroensap", "limoensap", "oil", "olive oil", "sesame oil", "vegetable oil",
+        "sunflower oil", "coconut oil", "peanut oil", "vinegar", "rice vinegar",
+        "balsamic vinegar", "apple cider vinegar", "lemon juice", "lime juice",
+    ],
+    "Sauces and Condiments": [
+        "sojasaus", "ketjap", "ketjap manis", "vissaus", "oestersaus", "hoisinsaus",
+        "teriyakisaus", "sriracha", "sambal", "sambal oelek", "chilisaus", "tabasco",
+        "ketchup", "tomatenketchup", "mosterd", "honingmosterd", "zaanse mosterd",
+        "franse mosterd", "currypasta", "boemboe", "trassi", "garnalenpasta", "pesto",
+        "tapenade", "mayo", "sushimayo", "aioli", "aiolie", "hummus", "worcestershire",
+        "pindakaas", "pindasaus", "satésaus", "satesaus", "saté saus", "bechamelsaus",
+        "pastasaus", "tomatensaus", "knoflooksaus", "cocktailsaus", "currysaus", "curry",
+        "mirin", "gembersiroop", "jam", "aardbeienjam", "abrikozenjam", "honing",
+        "chocopasta", "nutella", "appelstroop", "smeersel", "smeersels",
+        "soy sauce", "fish sauce", "oyster sauce", "hoisin sauce", "teriyaki sauce",
+        "hot sauce", "chili sauce", "mustard", "peanut butter", "honey", "sauce",
+        "condiment", "curry paste", "miso",
+    ],
+    "Breads and Cereals": [
+        "brood", "witbrood", "bruinbrood", "volkorenbrood", "stokbrood", "afbakstokbrood",
+        "afbakbroodjes", "ciabatta", "baguette", "bolletjes", "bruine bolletjes",
+        "krentenbollen", "pistolet", "pistolets", "croissant", "croissants",
+        "hamburger broodjes", "hamburgerbroodjes", "shoarma broodjes", "shoarmabroodjes",
+        "broodjes", "boterham", "boterhammen", "turks brood", "platbrood", "focaccia",
+        "wraps", "tortilla", "tortilla wraps", "pita", "pitabroodjes", "naan", "naanbrood",
+        "beschuit", "beschuiten", "toastjes", "rijstwafels", "paneermeel", "broodkruim",
+        "panko", "havermout", "muesli", "granola", "cruesli", "ontbijtgranen",
+        "cornflakes", "chocopops", "bread", "breadcrumbs", "buns", "rolls", "bagel",
+        "toast", "cereal", "oats", "oatmeal", "flatbread",
+    ],
+    "Pasta, Rice and Beans": [
+        "pasta", "spaghetti", "penne", "fusilli", "volkorenfusilli", "tagliatelle",
+        "macaroni", "linguini", "linguine", "farfalle", "rigatoni", "orzo", "gnocchi",
+        "lasagnebladen", "lasagnevellen", "dikke schelpen", "rijst", "basmati",
+        "basmatirijst", "zilvervliesrijst", "jasmijnrijst", "pandanrijst", "risottorijst",
+        "sushirijst", "snelkookrijst", "noedels", "noodles", "eiernoedels", "mienoedels",
+        "rijstnoedels", "mienestjes", "mie", "udon", "ramen", "couscous", "bulgur",
+        "quinoa", "linzen", "kikkererwten", "witte bonen", "bruine bonen", "zwarte bonen",
+        "kidneybonen", "spliterwten", "kapucijners", "edamame",
+        "rice", "beans", "lentils", "chickpeas", "black beans", "kidney beans",
+        "egg noodles", "rice noodles", "lasagna sheets",
+    ],
+    "Baking Goods": [
+        "bloem", "tarwebloem", "zelfrijzend bakmeel", "bakmeel", "pannenkoekenmix",
+        "appeltaartmix", "tulbandmix", "kruimel mix", "bakmix", "gist", "bakpoeder",
+        "baksoda", "baking soda", "maïzena", "maizena", "allesbinder", "vanille",
+        "vanillesuiker", "vanille-extract", "suiker", "kristalsuiker", "basterdsuiker",
+        "poedersuiker", "rietsuiker", "geleisuiker", "cacao", "cacaopoeder", "rozijnen",
+        "krenten", "amandelschaafsel", "garneeramandelen", "quichedeeg", "flammkuchendeeg",
+        "pizzadeeg", "bladerdeeg", "gelatine", "ahornsiroop", "maple syrup", "stroop",
+        "schenkstroop", "flour", "sugar", "brown sugar", "powdered sugar", "icing sugar",
+        "yeast", "baking powder", "cornstarch", "cocoa", "raisins", "pastry", "dough",
+    ],
+    "Dairy": [
+        "melk", "halfvolle melk", "volle melk", "magere melk", "karnemelk", "boter",
+        "roomboter", "ongezouten roomboter", "margarine", "halvarine", "kaas",
+        "oude kaas", "jonge kaas", "belegen kaas", "geraspte kaas", "parmezaan",
+        "parmezaanse kaas", "parmigiano", "pecorino", "mozzarella", "burrata", "buratta",
+        "feta", "geitenkaas", "cheddar", "emmentaler", "gruyère", "gruyere", "gorgonzola",
+        "blauwe kaas", "brie", "camembert", "graskaas", "peperkaas", "kaasfondue",
+        "roomkaas", "zuivelspread", "mascarpone", "ricotta", "hüttenkäse", "huttenkase",
+        "yoghurt", "griekse yoghurt", "kwark", "vla", "room", "slagroom", "kookroom",
+        "koffieroom", "zure room", "creme fraiche", "crème fraîche", "crème fraiche",
+        "ei", "eieren", "eidooier", "eidooiers",
+        "dairy", "milk", "cheese", "butter", "cream", "sour cream", "cream cheese",
+        "eggs", "egg", "yogurt", "parmesan", "goat cheese",
+    ],
+    "Meat": [
+        "kip", "kipfilet", "kipfilethaasjes", "kipfiletreepjes", "kippendij", "kippendijen",
+        "kipdijfilet", "kipdijfilets", "kippenvleugels", "kippebouten", "kippenbouten",
+        "kipdrumsticks", "kiprollade", "rund", "rundergehakt", "half-om-halfgehakt",
+        "half-om-half gehakt", "gehakt", "gehaktballetjes", "soepballetjes", "biefstuk",
+        "ribrunderlappen", "runderlappen", "sukadelappen", "stoofvlees", "hamburgers",
+        "hamburger", "varken", "varkenshaas", "varkensfilet", "spek", "spekjes",
+        "spekreepjes", "spekblokjes", "ontbijtspek", "zuurkoolspek", "pancetta", "bacon",
+        "worst", "worstjes", "braadworst", "rookworst", "rookworsten", "chorizo", "salami",
+        "kalkoen", "lamsvlees", "lam", "eend", "eendenbout", "eendenbouten",
+        "ham", "beenham", "hamblokjes", "roomham", "prosciutto", "serranoham",
+        "carpaccio", "shoarma", "sate", "saté", "vleeswaren", "vlees",
+        "vis", "zalm", "zalmfilet", "zalmfilets", "zalmflakes", "zalmmoot",
+        "kabeljauw", "kabeljauwhaasjes", "tonijn", "forel", "haring", "haringen",
+        "makreel", "witvis", "pangasius", "tilapia", "garnalen", "scampi", "mosselen",
+        "meat", "chicken", "chicken thigh", "chicken breast", "beef", "ground beef",
+        "steak", "pork", "sausage", "turkey", "lamb", "duck", "fish", "salmon", "cod",
+        "tuna", "shrimp", "prawns", "mussels", "seafood", "poultry", "trout",
+    ],
+    "Produce": [
+        "appel", "appels", "jazz-appels", "peer", "peren", "banaan", "bananen",
+        "tomaat", "tomaten", "cherrytomaat", "cherrytomaatjes", "cherrytomaten",
+        "kerstomaatjes", "snoeptomaatjes", "minitomaatjes", "trostomaten", "tomaatjes",
+        "ui", "uien", "bosui", "bosuien", "bosuitjes", "lente-ui", "rode ui", "rode uien",
+        "sjalot", "sjalotten", "uitjes", "knoflook", "knoflooktenen", "courgette",
+        "courgettes", "aubergine", "aubergines", "paprika", "paprikas", "puntpaprika",
+        "komkommer", "komkommers", "sla", "ijsbergsla", "rucola", "veldsla", "kropsla",
+        "romainesla", "spinazie", "boerenkool", "andijvie", "spitskool", "chinese kool",
+        "rode kool", "witte kool", "bloemkool", "broccoli", "spruitjes", "kool",
+        "zuurkool", "wijnzuurkool", "witlof", "roodlof", "wortel", "wortels", "worteltjes",
+        "winterpeen", "winterpenen", "winterwortels", "winterwortel", "bospeen", "bospenen",
+        "peen", "aardappel", "aardappelen", "aardappels", "aardappelpartjes",
+        "aardappelschijfjes", "krieltjes", "zoete aardappel", "pastinaak", "pastinaken",
+        "pompoen", "flespompoen", "biet", "bieten", "bietjes", "rode biet",
+        "champignon", "champignons", "kastanjechampignons", "paddenstoel", "paddenstoelen",
+        "shiitake", "shiitakes", "oesterzwammen", "citroen", "citroenen", "limoen",
+        "limoenen", "citroengras", "sereh", "avocado", "avocados", "gember", "gemberwortel",
+        "rode peper", "groene peper", "gele peper", "chilipeper", "spaanse peper",
+        "jalapeno", "jalapeño", "chilli", "peterselie", "bladpeterselie", "koriander",
+        "basilicum", "thai basil", "munt", "muntblaadjes", "bieslook", "dille",
+        "prei", "preien", "bleekselderij", "selderij", "knolselderij", "venkel",
+        "venkelknol", "venkelknollen", "asperges", "sperziebonen", "snijbonen", "boontjes",
+        "peultjes", "peulen", "sugar snaps", "taugé", "tauge", "rabarber", "mango",
+        "aardbei", "aardbeien", "blauwe bessen", "frambozen", "sinaasappel", "mandarijn",
+        "druiven", "granaatappel", "radijs", "radijsjes", "fruit", "groente", "groenten",
+        "bamigroentepakket", "groentepakket", "roerbakgroenten", "salade",
+        "lime", "lemon", "onion", "garlic", "tomato", "potato", "carrot", "cucumber",
+        "lettuce", "spinach", "mushroom", "ginger", "parsley", "cilantro", "basil",
+        "mint", "chives", "celery", "fennel", "leek", "cabbage", "zucchini", "eggplant",
     ],
     "Snacks": [
-        "chocola", "chocolade", "chips", "tortillachips", "noten", "cashewnoten", "walnoten",
-        "amandelen", "pinda's", "borrelnootjes", "koek", "koekjes", "crackers", "popcorn", "snoep",
-        "snack", "chocolate", "cookies",
+        "chocola", "chocolade", "pure chocolade", "melkchocolade", "chips", "ribbel chips",
+        "ribbelchips", "paprika chips", "naturel chips", "tortillachips", "nachos",
+        "kroepoek", "cassave", "noten", "nootjes", "cashewnoten", "cashewnoot", "walnoten",
+        "walnoot", "amandelen", "hazelnoten", "pecannoten", "pistachenoten", "macadamia",
+        "pinda", "pinda's", "borrelnootjes", "wasabi nootjes", "studentenhaver",
+        "koek", "koekjes", "speculaas", "speculaasjes", "galettes", "pennywafels",
+        "wafels", "crackers", "crackertjes", "popcorn", "snoep", "drop", "gedroogd worstje",
+        "snack", "snacks", "chocolate", "cookies", "biscuits", "crisps", "nuts",
+        "cashews", "walnuts", "almonds", "peanuts",
     ],
     "Beverages": [
-        "koffie", "koffiebonen", "thee", "frisdrank", "cola", "sinas", "water", "bruiswater",
-        "appelsap", "sinaasappelsap", "sap", "tonic", "smoothie", "coffee", "tea", "juice", "soda",
+        "koffie", "koffiebonen", "koffiecups", "nespresso", "thee", "frisdrank", "cola",
+        "sinas", "fanta", "sprite", "rivella", "almdudler", "apfelschorle", "water",
+        "bruiswater", "mineraalwater", "bronwater", "spa rood", "spa blauw", "kokoswater",
+        "rozenwater", "appelsap", "sinaasappelsap", "verse jus", "sap", "siroop",
+        "limonadesiroop", "tonic", "tonic water", "smoothie",
+        "coffee", "tea", "juice", "soda", "sparkling water", "mineral water", "coconut water",
     ],
     "Beer, Wine and Spirits": [
-        "bier", "pils", "speciaalbier", "wijn", "rode wijn", "witte wijn", "rosé", "prosecco",
-        "champagne", "gin", "rum", "whisky", "vodka", "beer", "wine",
-    ],
-    "Frozen Foods": [
-        "diepvries", "diepvrieserwtjes", "doperwten", "ijs", "roomijs", "diepvriespizza",
-        "bladerdeeg", "frozen",
+        "bier", "biertjes", "pils", "speciaalbier", "herfstbok", "bokbier", "witbier",
+        "oud bruin", "paulaner", "hertog jan", "grolsch", "la chouffe", "heineken",
+        "wijn", "rode wijn", "witte wijn", "rosé", "prosecco", "champagne", "cava",
+        "port", "sherry", "gin", "rum", "whisky", "vodka", "wodka", "likeur",
+        "beer", "wine", "red wine", "white wine", "spirits",
     ],
     "Schoonmaak": [
-        "afwasmiddel", "vaatwastabletten", "allesreiniger", "bleek", "wasmiddel", "wasverzachter",
-        "keukenrol", "toiletpapier", "wc-papier", "vuilniszakken", "schoonmaakazijn", "spons", "sponsjes",
+        "afwasmiddel", "vaatwastabletten", "glansspoelmiddel", "allesreiniger",
+        "wc reiniger", "wc blokjes", "bleek", "wasmiddel", "wasverzachter", "keukenrol",
+        "toiletpapier", "wc-papier", "wc papier", "vuilniszakken", "boterhamzakjes",
+        "bakpapier", "aluminiumfolie", "vershoudfolie", "schoonmaakazijn",
+        "schoonmaakalcohol", "spons", "sponsjes", "kattenbakkorrels", "kattenbak",
+        "aanmaakblokjes", "kolen",
     ],
 }
+
+STANDARD_AISLES: list[str] = [
+    *DEFAULT_AISLE_KEYWORDS.keys(),
+    "Miscellaneous",
+]
+
+_UNIT_WORDS = (
+    r"ml|milliliter|cl|dl|l|liter|liters|"
+    r"el|eetlepel|eetlepels|tl|theelepel|theelepels|tbsp|tsp|tablespoon|tablespoons|teaspoon|teaspoons|"
+    r"g|gr|gram|kg|kilogram|oz|fl\.?\s*oz|lb|lbs|"
+    r"cup|cups|mok|glas|glazen|kopje|kopjes|beker|scheut|scheutje|snuf|snufje|druppel|druppels|deel|delen|"
+    r"st|stuk|stuks|teen|tenen|takje|takjes|stengel|stengels|blik|blikje|blikjes|pak|pakje|pakken|zak|zakje|zakken"
+)
+
+_PLAIN_WATER_ADJ = (
+    r"kokend|heet|warm|lauw|lauwwarm|koud|ijskoud|koel|gefilterd|vers|schoon|"
+    r"boiling|hot|warm|lukewarm|cold|ice|ice-cold|tap|filtered|plain|fresh|clean"
+)
+
+
+def _strip_leading_quantity(text: str) -> str:
+    """Strip leading numbers, fractions, and measurement units from an ingredient line."""
+    s = (text or "").strip().lower()
+    s = re.sub(r"^[\s•\-*0-9.,/½¼¾⅓⅔⅛⅜⅝⅞~+±\-]+", "", s)
+    s = re.sub(rf"^(?:(?:{_UNIT_WORDS})\b\.?\s*(?:of\s+)?)+", "", s)
+    s = re.sub(r"^[\s0-9.,/½¼¾⅓⅔⅛⅜⅝⅞~+±\-]+", "", s)
+    s = re.sub(rf"^(?:(?:{_UNIT_WORDS})\b\.?\s*(?:of\s+)?)+", "", s)
+    return " ".join(s.split())
+
+
+def is_plain_water_line(line: str) -> bool:
+    """Return True if a recipe ingredient line is plain/tap/boiling/hot/cold water.
+
+    Does NOT match specialty waters such as kokoswater, rozenwater, bruiswater,
+    mineraalwater, or tonic water.
+    """
+    s = (line or "").strip().lower()
+    if not s:
+        return False
+    s = re.sub(r"\([^)]*\)", " ", s)
+    s = re.sub(r",.*$", " ", s)
+    s = re.sub(r"\b(naar smaak|naar behoefte|optioneel|optional|om te koken|to taste|as needed)\b.*$", " ", s)
+    s = _strip_leading_quantity(s)
+    if not s:
+        return False
+    return bool(
+        re.fullmatch(
+            rf"(?:(?:{_PLAIN_WATER_ADJ})\s+)*(?:water|kraanwater|leidingwater)",
+            s,
+        )
+    )
 
 
 class PaprikaAPIError(Exception):
@@ -914,21 +1082,22 @@ class PaprikaClient:
     async def categorize_grocery_item(self, name: str, ingredient: str = "") -> str:
         """
         Determine the most appropriate aisle/category for a grocery item.
-        First checks user's past grocery history from Paprika, then keyword matching,
+        First checks user's past grocery history from Paprika (excluding Miscellaneous),
+        then comprehensive bilingual keyword and compound-word matching,
         and finally defaults to 'Miscellaneous'. Never returns an empty string.
         """
         text = f"{name} {ingredient}".lower().strip()
         if not text:
             return "Miscellaneous"
 
-        # 1. Populate aisle cache from past groceries if not yet loaded
+        # 1. Populate aisle cache from past groceries if not yet loaded (skip Miscellaneous/empty)
         if self._aisle_cache is None:
             self._aisle_cache = {}
             try:
                 past_groceries = await self.get_groceries(include_purchased=True)
                 for g in past_groceries:
-                    aisle = g.get("aisle")
-                    if aisle:
+                    aisle = (g.get("aisle") or "").strip()
+                    if aisle and aisle.lower() not in ("miscellaneous", "diversen"):
                         g_name = (g.get("name") or "").lower().strip()
                         g_ing = (g.get("ingredient") or "").lower().strip()
                         if g_name:
@@ -938,37 +1107,70 @@ class PaprikaClient:
             except Exception as e:
                 logger.debug(f"Could not load past groceries for aisle cache: {e}")
 
-        # Exact match in cache
+        # Exact match in cache (excluding Miscellaneous)
+        n_clean = (name or "").lower().strip()
+        i_clean = (ingredient or "").lower().strip()
         if self._aisle_cache:
-            n_clean = name.lower().strip()
-            if n_clean in self._aisle_cache:
-                return self._aisle_cache[n_clean]
-            i_clean = ingredient.lower().strip()
-            if i_clean in self._aisle_cache:
-                return self._aisle_cache[i_clean]
+            for candidate in (n_clean, i_clean):
+                if candidate and candidate in self._aisle_cache:
+                    cached = self._aisle_cache[candidate]
+                    if cached and cached.lower() not in ("miscellaneous", "diversen"):
+                        return cached
 
-            # Word match from cache
-            import re
-            words = set(re.findall(r"\b\w{3,}\b", text))
-            for word in words:
-                if word in self._aisle_cache:
-                    return self._aisle_cache[word]
+        # 2. Check predefined bilingual keyword mappings (longest/most specific match wins)
+        t_clean = re.sub(r"\((?:geen|zonder|without)[^)]*\)", " ", text)
+        t_clean = re.sub(r"\b(?:zonder|geen|without)\s+\w+", " ", t_clean)
+        t_clean = re.sub(r"\b\w+(?:vrij|loos)\b", " ", t_clean)
+        words = re.findall(r"[a-zA-ZÀ-ÿ0-9']+", t_clean)
+        word_set = set(words)
 
-        # 2. Check predefined keyword mappings
-        import re
-        words = set(re.findall(r"\b\w+\b", text))
+        best_aisle: Optional[str] = None
+        best_score = 0
         for aisle, keywords in DEFAULT_AISLE_KEYWORDS.items():
             for kw in keywords:
                 kw_lower = kw.lower()
+                score = 0
                 if " " in kw_lower:
-                    if kw_lower in text:
-                        return aisle
+                    if re.search(rf"\b{re.escape(kw_lower)}", t_clean):
+                        score = len(kw_lower) + 3
                 else:
-                    if kw_lower in words:
-                        return aisle
+                    if kw_lower in word_set:
+                        score = len(kw_lower) + 2
+                    elif len(kw_lower) >= 5:
+                        for w in words:
+                            if w.startswith(kw_lower) or w.endswith(kw_lower) or (len(kw_lower) >= 6 and kw_lower in w):
+                                score = len(kw_lower)
+                                break
+                if score > best_score:
+                    best_score = score
+                    best_aisle = aisle
 
-        # 3. Fallback to Miscellaneous so items are never uncategorized
+        if best_aisle:
+            return best_aisle
+
+        # 3. Check stripped-quantity match in cache for custom items
+        if self._aisle_cache:
+            for candidate in (_strip_leading_quantity(n_clean), _strip_leading_quantity(i_clean)):
+                if candidate and candidate in self._aisle_cache:
+                    cached = self._aisle_cache[candidate]
+                    if cached and cached.lower() not in ("miscellaneous", "diversen"):
+                        return cached
+
+        # 4. Fallback to Miscellaneous so items are never uncategorized
         return "Miscellaneous"
+
+    async def get_aisles(self) -> List[str]:
+        """Return sorted list of known/in-use Paprika aisle names."""
+        aisles: set[str] = set(STANDARD_AISLES)
+        try:
+            groceries = await self.get_groceries(include_purchased=True)
+            for g in groceries:
+                a = (g.get("aisle") or "").strip()
+                if a:
+                    aisles.add(a)
+        except Exception as e:
+            logger.debug(f"Could not fetch groceries for get_aisles: {e}")
+        return sorted(aisles)
 
     def _resolve_fuzzy(self, query: str, items: List[Dict[str, Any]], name_key: str = "name", id_key: str = "uid") -> Optional[Dict[str, Any]]:
         """Resolve a query string to an item using ID, exact name, substring, or fuzzy matching."""
@@ -1317,8 +1519,12 @@ class PaprikaClient:
 
         # --- Build grocery objects ---
         grocery_items = []
+        skipped_items = []
         for recipe_uid, recipe_name, lines in ingredient_lines_per_recipe:
             for line in lines:
+                if is_plain_water_line(line):
+                    skipped_items.append(line)
+                    continue
                 item_aisle = await self.categorize_grocery_item(name=line, ingredient=line)
                 grocery_items.append({
                     "uid": self._generate_uuid().lower(),
@@ -1347,14 +1553,15 @@ class PaprikaClient:
             await self._make_authenticated_request("POST", "/sync/groceries", data=form_data)
 
         logger.info(
-            "Added %d ingredients for %d recipes to list %s",
-            len(grocery_items), len(recipe_names), resolved_list_uid,
+            "Added %d ingredients (skipped %d water lines) for %d recipes to list %s",
+            len(grocery_items), len(skipped_items), len(recipe_names), resolved_list_uid,
         )
         return {
             "recipe_names": recipe_names,
             "item_count": len(grocery_items),
             "list_uid": resolved_list_uid,
             "items": grocery_items,
+            "skipped_items": skipped_items,
         }
 
     async def remove_grocery_item(self, item_name_or_id: str, list_name_or_id: Optional[str] = None) -> Dict[str, Any]:

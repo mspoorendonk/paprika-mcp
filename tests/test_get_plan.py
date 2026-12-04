@@ -147,8 +147,18 @@ async def test_get_plan_negative_days_raises(client):
 @pytest.mark.asyncio
 async def test_get_plan_server_tool_formatting(client):
     """server.get_plan formats plain text with past and upcoming sections."""
-    client._make_authenticated_request = AsyncMock(return_value={"result": MOCK_MEALS})
-    
+    from datetime import timedelta
+    today = date.today()
+    past_str = (today - timedelta(days=5)).strftime("%Y-%m-%d")
+    today_str = today.strftime("%Y-%m-%d")
+    future_str = (today + timedelta(days=3)).strftime("%Y-%m-%d")
+    meals = [
+        {"uid": "MEAL-PAST", "recipe_uid": "REC-2", "name": "Kip Kerrie", "date": f"{past_str} 00:00:00", "type": 2, "deleted": False, "order_flag": 0},
+        {"uid": "MEAL-TODAY", "recipe_uid": "REC-3", "name": "Spaghetti Carbonara", "date": f"{today_str} 00:00:00", "type": 2, "deleted": False, "order_flag": 0},
+        {"uid": "MEAL-FUTURE", "recipe_uid": "REC-5", "name": "Courgettesoep", "date": f"{future_str} 00:00:00", "type": 2, "deleted": False, "order_flag": 0},
+    ]
+    client._make_authenticated_request = AsyncMock(return_value={"result": meals})
+
     with patch("src.server._client_or_raise", return_value=client):
         # Call tool directly
         output = await server.get_plan(days_back=30, days_ahead=14)

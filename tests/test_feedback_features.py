@@ -113,12 +113,13 @@ async def test_plan_meals_finds_exact_match_or_uid(client):
 
 @pytest.mark.asyncio
 async def test_get_plan_server_includes_entry_ids(client):
+    today_str = date.today().strftime("%Y-%m-%d")
     mock_meals = [
         {
             "uid": "MEAL-UID-12345",
             "recipe_uid": "REC-1",
             "name": "Kip Kerrie",
-            "date": "2026-10-22 00:00:00",
+            "date": f"{today_str} 00:00:00",
             "type": 2,
             "deleted": False,
             "order_flag": 0,
@@ -223,8 +224,115 @@ async def test_categorize_grocery_item_keywords(client):
     assert await client.categorize_grocery_item("olijfolie") == "Oils and Dressings"
     assert await client.categorize_grocery_item("chocolade") == "Snacks"
     assert await client.categorize_grocery_item("toiletpapier") == "Schoonmaak"
+    # Compound Dutch recipe ingredient lines (feedback [4d3b4399])
+    assert await client.categorize_grocery_item("520 g verse kabeljauwhaasjes") == "Meat"
+    assert await client.categorize_grocery_item("800 g ribrunderlappen") == "Meat"
+    assert await client.categorize_grocery_item("300 g half-om-halfgehakt") == "Meat"
+    assert await client.categorize_grocery_item("1 kg aardappelpartjes met schil") == "Produce"
+    assert await client.categorize_grocery_item("380 g tastytom-trostomaten") == "Produce"
+    assert await client.categorize_grocery_item("2 venkelknollen") == "Produce"
+    assert await client.categorize_grocery_item("300 g winterpenen") == "Produce"
+    assert await client.categorize_grocery_item("2 el gedroogde Provençaalse kruiden") == "Spices and Seasonings"
+    assert await client.categorize_grocery_item("2 eetlepels picadillo- of tacokruiden") == "Spices and Seasonings"
+    assert await client.categorize_grocery_item("1 kipbouillontablet") == "Spices and Seasonings"
+    assert await client.categorize_grocery_item("knoflookpoeder") == "Spices and Seasonings"
+    assert await client.categorize_grocery_item("300 g biologische volkorenfusilli") == "Pasta, Rice and Beans"
+    assert await client.categorize_grocery_item("mienoedels zonder ei") == "Pasta, Rice and Beans"
+    assert await client.categorize_grocery_item("4 hamburger broodjes") == "Breads and Cereals"
+    assert await client.categorize_grocery_item("100 g geraspte emmentaler") == "Dairy"
+    assert await client.categorize_grocery_item("400 g gepelde tomaten in blik") == "Canned and Jar Goods"
     # Unknown item defaults to Miscellaneous, never empty
     assert await client.categorize_grocery_item("onbekenddingxyz") == "Miscellaneous"
+
+
+@pytest.mark.asyncio
+async def test_categorize_ignores_cached_miscellaneous(client):
+    """Past grocery items with aisle='Miscellaneous' must not poison the aisle cache."""
+    past = [
+        {"uid": "G1", "name": "knoflook", "ingredient": "knoflook", "aisle": "Miscellaneous", "purchased": True},
+        {"uid": "G2", "name": "kip", "ingredient": "kip", "aisle": "Miscellaneous", "purchased": True},
+        {"uid": "G3", "name": "speciale delicatesse", "ingredient": "speciale delicatesse", "aisle": "Deli", "purchased": True},
+    ]
+    client.get_groceries = AsyncMock(return_value=past)
+
+    assert await client.categorize_grocery_item("knoflook") == "Produce"
+    assert await client.categorize_grocery_item("kip") == "Meat"
+    assert await client.categorize_grocery_item("speciale delicatesse") == "Deli"
+
+
+@pytest.mark.asyncio
+async def test_add_recipes_skips_plain_water_but_keeps_specialty_water(client):
+    """Plain water lines are skipped when adding recipes, while kokoswater/bruiswater are kept."""
+    client._aisle_cache = {}
+    client._recipe_cache = {
+        "R-WATER": {
+            "uid": "R-WATER",
+            "name": "Stoof met Water",
+            "ingredients": (
+                "800 g ribrunderlappen\n"
+                "100 ml kokend water\n"
+                "150 ml heet water\n"
+                "1¼ liter kraanwater\n"
+                "3 el water\n"
+                "1 tl ijskoud water\n"
+                "2 cups boiling water\n"
+                "tap water\n"
+                "200 ml kokoswater\n"
+                "1 el rozenwater\n"
+                "bruiswater\n"
+                "mineraalwater\n"
+                "tonic water\n"
+            ),
+            "in_trash": False,
+        }
+    }
+    client._cache_ready.set()
+    client.refresh_recipe_cache = AsyncMock(return_value=0)
+
+    async def fake_request(method, endpoint, **kwargs):
+        if method == "GET" and "grocerylists" in endpoint:
+            return {"result": [{"uid": "L1", "name": "Default", "is_default": True}]}
+        if method == "POST" and "groceries" in endpoint:
+            return {"result": True}
+        raise AssertionError(endpoint)
+
+    client._make_authenticated_request = fake_request
+
+    res = await client.add_recipes_to_grocery_list(["Stoof met Water"])
+    added_names = [item["name"] for item in res["items"]]
+    assert added_names == [
+        "800 g ribrunderlappen",
+        "200 ml kokoswater",
+        "1 el rozenwater",
+        "bruiswater",
+        "mineraalwater",
+        "tonic water",
+    ]
+    assert len(res["skipped_items"]) == 7
+    assert "100 ml kokend water" in res["skipped_items"]
+    assert "150 ml heet water" in res["skipped_items"]
+    assert "1¼ liter kraanwater" in res["skipped_items"]
+
+
+@pytest.mark.asyncio
+async def test_get_groceries_and_get_aisles_include_aisle_names(client):
+    groceries = [
+        {"uid": "G1", "name": "Bananen", "aisle": "Produce", "list_uid": "L1", "purchased": False},
+        {"uid": "G2", "name": "Oude kaas", "aisle": "Kaasboer", "list_uid": "L1", "purchased": False},
+    ]
+    client.get_groceries = AsyncMock(return_value=groceries)
+
+    with patch("src.server._client_or_raise", return_value=client):
+        out = await server.get_groceries(include_purchased=False)
+        assert "Known aisles:" in out
+        assert "Produce" in out
+        assert "Kaasboer" in out
+        assert "Spices and Seasonings" in out
+
+        aisles_res = await server.get_aisles()
+        assert "Produce" in aisles_res["aisles"]
+        assert "Kaasboer" in aisles_res["aisles"]
+        assert "Meat" in aisles_res["aisles"]
 
 
 @pytest.mark.asyncio
