@@ -1380,6 +1380,7 @@ class PaprikaClient:
         aisle: str = "",
         list_name_or_id: Optional[str] = None,
         recipe_uid: Optional[str] = None,
+        meal: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Add a grocery item to Paprika.
@@ -1393,6 +1394,8 @@ class PaprikaClient:
             list_name_or_id: Target list via Name or UID (uses a default if not provided)
             recipe_uid: Optional UID of the recipe this ingredient belongs to. Paprika
                 uses this to group grocery items by recipe in its shopping view.
+            meal: Optional meal or recipe name the item is for. Stored in Paprika's
+                ``recipe`` field, which also works without a ``recipe_uid``.
 
         Returns:
             The created grocery item
@@ -1419,7 +1422,7 @@ class PaprikaClient:
             "purchased": False,
             "separate": False,
             "recipe_uid": recipe_uid,
-            "recipe": None,
+            "recipe": meal or None,
         }
 
         gzipped_data = self._gzip_json([grocery_obj])
@@ -1634,36 +1637,48 @@ class PaprikaClient:
         requests: List[Dict[str, Any]],
     ) -> List[Dict[str, Any]]:
         """
-        Add one or more recipes to the Paprika meal planner.
+        Add one or more meals to the Paprika meal planner.
+
+        A meal is either a recipe or just a name without a recipe (Paprika
+        stores the latter with ``recipe_uid: null``, like a free-text meal
+        typed in the app).
 
         Args:
             requests: List of dicts, each with keys:
-                - ``recipe_name_or_id`` (str)
+                - ``recipe_name_or_id`` (str) or ``meal_name`` (str), exactly one
                 - ``date`` (str in YYYY-MM-DD format)
                 - ``meal_type`` (optional str, defaults to "dinner")
 
         Returns:
-            List of dicts with keys ``uid``, ``recipe_name``, ``recipe_uid``,
-            ``date``, ``meal_type``.
+            List of dicts with keys ``uid``, ``name``, ``recipe_uid`` (None for
+            a meal without a recipe), ``date``, ``meal_type``.
 
         Raises:
             RecipeNotFoundError: If any recipe cannot be resolved.
-            InvalidArgumentError: If ``date`` or ``meal_type`` is invalid.
+            InvalidArgumentError: If ``date`` or ``meal_type`` is invalid, or
+                not exactly one of ``recipe_name_or_id`` / ``meal_name`` is given.
             PaprikaAPIError: On network / auth failures.
         """
         if not requests:
             return []
 
-        # Refresh recipe cache before resolving
-        try:
-            await self.refresh_recipe_cache()
-        except PaprikaAPIError:
-            if not self._recipe_cache:
-                raise
+        for req in requests:
+            if bool(req.get("recipe_name_or_id")) == bool(req.get("meal_name")):
+                raise InvalidArgumentError(
+                    "Give each meal either a recipe_name_or_id or a meal_name, not both or neither."
+                )
 
-        # Ensure recipe cache is warm
-        if not self._cache_ready.is_set():
-            await self._cache_ready.wait()
+        if any(req.get("recipe_name_or_id") for req in requests):
+            # Refresh recipe cache before resolving
+            try:
+                await self.refresh_recipe_cache()
+            except PaprikaAPIError:
+                if not self._recipe_cache:
+                    raise
+
+            # Ensure recipe cache is warm
+            if not self._cache_ready.is_set():
+                await self._cache_ready.wait()
 
         # Resolve recipe from cache
         recipes = [
@@ -1675,7 +1690,7 @@ class PaprikaClient:
         results = []
 
         for req in requests:
-            recipe_query = req.get("recipe_name_or_id", "")
+            recipe_query = req.get("recipe_name_or_id")
             date_str = req.get("date", "")
             meal_type = req.get("meal_type", "dinner").lower().strip()
 
@@ -1694,10 +1709,18 @@ class PaprikaClient:
                     f"Invalid date '{date_str}'. Use YYYY-MM-DD format (e.g. 2026-07-05)."
                 )
 
-            recipe = self._resolve_recipe(recipe_query, recipes)
-
-            recipe_uid = recipe["uid"]
-            recipe_name = recipe.get("name", recipe_uid)
+            if recipe_query:
+                try:
+                    recipe = self._resolve_recipe(recipe_query, recipes)
+                except RecipeNotFoundError as e:
+                    raise RecipeNotFoundError(
+                        f"{e} To plan it without a recipe, pass meal_name instead."
+                    ) from e
+                recipe_uid = recipe["uid"]
+                meal_name = recipe.get("name", recipe_uid)
+            else:
+                recipe_uid = None
+                meal_name = req["meal_name"].strip()
             meal_uid = self._generate_uuid()
 
             meal_objs.append({
@@ -1705,7 +1728,7 @@ class PaprikaClient:
                 "recipe_uid": recipe_uid,
                 "date": f"{date_str} 00:00:00",
                 "type": type_int,
-                "name": recipe_name,
+                "name": meal_name,
                 "order_flag": 0,
                 "type_uid": "",
                 "scale": None,
@@ -1714,7 +1737,7 @@ class PaprikaClient:
             })
             results.append({
                 "uid": meal_uid,
-                "recipe_name": recipe_name,
+                "name": meal_name,
                 "recipe_uid": recipe_uid,
                 "date": date_str,
                 "meal_type": meal_type,

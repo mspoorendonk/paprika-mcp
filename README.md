@@ -201,12 +201,12 @@ Remove choco from my grocery list.
 | `update_recipe_partial` | Update only specified fields |
 | `list_recipes` | List all recipes with ingredients and details. Served from a hash-validated in-memory cache so repeated calls are fast and stay under Paprika's per-IP rate limit (see `specs.md` → "Recipe cache"). The cache is warmed in the background at server startup. |
 | `get_groceries` | List unchecked grocery items on the Paprika grocery list (set `include_purchased=true` to include checked items) |
-| `add_grocery_item` | Add a new item to the Paprika grocery list. Automatically assigns an appropriate aisle/category (based on user history and keywords) so items are never uncategorized. |
+| `add_grocery_item` | Add a new item to the Paprika grocery list. Automatically assigns an appropriate aisle/category (based on user history and keywords) so items are never uncategorized. Optional `meal` names the meal the item is for, also without a recipe in Paprika. |
 | `update_grocery_item` | Update properties of an existing grocery item (aisle/category, name, quantity, instruction, list, or purchased status) |
 | `update_grocery_items` | Bulk update multiple grocery items in a single request (e.g. batch re-assigning aisles) |
 | `remove_grocery_item` | Remove an item from Paprika groceries. Searches all lists by default; strict matching (exact UID, exact name, or unambiguous substring). Returns the removed item's name, UID, and list UID. Ambiguous matches return an error listing candidates. |
 | `add_recipes_to_grocery_list` | Add all ingredients from one or more recipes to the grocery list in a single bulk request, with automatic aisle assignment per ingredient |
-| `plan_meals` | Schedule one or more recipes on the Paprika meal planner for specific dates and meal types (uses strict matching to prevent scheduling incorrect recipes) |
+| `plan_meals` | Schedule one or more meals on the Paprika meal planner for specific dates and meal types: a recipe (`recipe_name_or_id`, strict matching to prevent scheduling incorrect recipes) or just a name without a recipe (`meal_name`, e.g. "Pizza") |
 | `get_plan` | View meals in the Paprika meal planner across past days (default 30 days back) and upcoming days (default 14 days ahead). Includes entry IDs (`[id: <uid>]`) for easy deletion or rescheduling. |
 | `delete_planned_meal` | Remove a planned meal from the Paprika meal planner by entry ID or date (+ optional meal slot/recipe) |
 | `move_planned_meal` | Move or reschedule a planned meal to another date or meal slot |
@@ -329,6 +329,9 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 - The MCP community for documentation and examples
 
 ## Changelog
+
+### Unreleased
+- **Meals without a recipe**: `plan_meals` takes `meal_name` instead of `recipe_name_or_id` to plan a meal that has no recipe in Paprika (stored with `recipe_uid: null`); `add_grocery_item` takes an optional `meal` (Paprika's `recipe` field) to say which meal an item is for.
 
 ### v1.3.0 (2026-10-03)
 - **Home Assistant compatibility**: Added automatic JSON Schema definition inlining (`_inline_schema_defs`) across all FastMCP tools. Resolves Pydantic `$defs` / `$ref` structures into self-contained schemas, fixing the `ValueError: Invalid schema, missing type` crash during Home Assistant's `voluptuous-openapi` schema conversion on setup.

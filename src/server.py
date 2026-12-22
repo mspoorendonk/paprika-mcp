@@ -350,12 +350,17 @@ async def add_grocery_item(
     instruction: Annotated[str, Field(description="Additional instructions for the item, shown on the grocery list")] = "",
     aisle: Annotated[str, Field(description="Grocery section/aisle")] = "",
     list_name_or_id: Annotated[str, Field(description="Name or ID of the list to add to (default list if omitted)")] = "",
+    meal: Annotated[str, Field(
+        description="Optional name of the meal this item is for (e.g. 'Pizza'). "
+                    "Needs no recipe in Paprika; shown with the item on the grocery list.",
+    )] = "",
 ):
     """Add a new item to the Paprika grocery list."""
     result = await _client_or_raise().add_grocery_item(
         name=name, ingredient=ingredient, quantity=quantity,
         instruction=instruction, aisle=aisle,
         list_name_or_id=list_name_or_id or None,
+        meal=meal or None,
     )
     return (
         f"Successfully created grocery '{result['name']}' with UID: "
@@ -523,8 +528,14 @@ async def update_grocery_items(
 
 
 class MealRequest(BaseModel):
-    recipe_name_or_id: str = Field(
-        description="Name or UID of the recipe to schedule."
+    recipe_name_or_id: Optional[str] = Field(
+        default=None,
+        description="Name or UID of the recipe to schedule. Give this or meal_name."
+    )
+    meal_name: Optional[str] = Field(
+        default=None,
+        description="Name of a meal to schedule without a recipe (e.g. 'Pizza', "
+                    "'Restjes', 'Uit eten'). Give this or recipe_name_or_id."
     )
     date: str = Field(
         description="Date to schedule the meal, in YYYY-MM-DD format (e.g. '2026-07-05')."
@@ -539,14 +550,15 @@ class MealRequest(BaseModel):
 @_tool_errors
 async def plan_meals(
     meals: Annotated[list[MealRequest], Field(
-        description="List of meals to schedule. Each requires a recipe, date, and optional meal_type.",
+        description="List of meals to schedule. Each requires a recipe or a meal name, "
+                    "a date, and an optional meal_type.",
     )],
 ):
-    """Schedule one or more recipes in the Paprika meal planner.
+    """Schedule one or more meals in the Paprika meal planner.
 
-    Resolves each recipe by name or UID from the cache and adds it to the
-    meal planner on the given date as the specified meal type. All meals are
-    sent in a single bulk POST to Paprika.
+    A meal is a recipe (resolved strictly by name or UID from the cache) or
+    just a meal name without a recipe. Each is added on the given date as the
+    specified meal type. All meals are sent in a single bulk POST to Paprika.
     """
     requests = [m.model_dump() for m in meals]
     results = await _client_or_raise().plan_meals(requests)
@@ -556,7 +568,8 @@ async def plan_meals(
         
     lines = []
     for r in results:
-        lines.append(f"- '{r['recipe_name']}' as {r['meal_type']} on {r['date']}")
+        no_recipe = "" if r["recipe_uid"] else " (no recipe)"
+        lines.append(f"- '{r['name']}'{no_recipe} as {r['meal_type']} on {r['date']}")
         
     return f"Scheduled {len(results)} meals:\n" + "\n".join(lines)
 

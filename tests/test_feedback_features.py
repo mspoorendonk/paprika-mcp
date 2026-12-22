@@ -97,14 +97,64 @@ async def test_plan_meals_finds_exact_match_or_uid(client):
         {"recipe_name_or_id": "restjes", "date": "2026-10-22", "meal_type": "dinner"}
     ])
     assert len(res1) == 1
-    assert res1[0]["recipe_name"] == "Restjes"
+    assert res1[0]["name"] == "Restjes"
 
     # Plan by UID
     res2 = await client.plan_meals([
         {"recipe_name_or_id": "REC-RESTJES", "date": "2026-10-23", "meal_type": "lunch"}
     ])
     assert len(res2) == 1
-    assert res2[0]["recipe_name"] == "Restjes"
+    assert res2[0]["name"] == "Restjes"
+
+
+@pytest.mark.asyncio
+async def test_plan_meals_meal_name_without_recipe(client):
+    """A meal_name is planned as-is with recipe_uid None; no recipe lookup."""
+    client.refresh_recipe_cache = AsyncMock(side_effect=AssertionError("no refresh needed"))
+    sent = []
+    client._gzip_json = lambda objs: sent.extend(objs) or b""
+    client._make_authenticated_request = AsyncMock(return_value={"result": True})
+
+    res = await client.plan_meals([
+        {"meal_name": "Pizza", "date": "2026-12-24", "meal_type": "dinner"}
+    ])
+    assert res[0]["name"] == "Pizza"
+    assert res[0]["recipe_uid"] is None
+    assert sent[0]["name"] == "Pizza"
+    assert sent[0]["recipe_uid"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("req", [
+    {"date": "2026-12-24"},
+    {"recipe_name_or_id": "Restjes", "meal_name": "Restjes", "date": "2026-12-24"},
+])
+async def test_plan_meals_requires_recipe_xor_meal_name(client, req):
+    with pytest.raises(InvalidArgumentError):
+        await client.plan_meals([req])
+
+
+@pytest.mark.asyncio
+async def test_plan_meals_unknown_recipe_hints_meal_name(client):
+    client._recipe_cache = {}
+    client._cache_ready.set()
+    client.refresh_recipe_cache = AsyncMock(return_value=0)
+    with pytest.raises(RecipeNotFoundError) as exc_info:
+        await client.plan_meals([{"recipe_name_or_id": "Restjes", "date": "2026-12-24"}])
+    assert "meal_name" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_add_grocery_item_with_meal_without_recipe(client):
+    """The meal name goes in Paprika's `recipe` field, recipe_uid stays None."""
+    client._resolve_list_uid = AsyncMock(return_value="LIST-1")
+    sent = []
+    client._gzip_json = lambda objs: sent.extend(objs) or b""
+    client._make_authenticated_request = AsyncMock(return_value={"result": True})
+
+    await client.add_grocery_item(name="mozzarella", ingredient="mozzarella", aisle="Dairy", meal="Pizza")
+    assert sent[0]["recipe"] == "Pizza"
+    assert sent[0]["recipe_uid"] is None
 
 
 # ---------------------------------------------------------------------------
